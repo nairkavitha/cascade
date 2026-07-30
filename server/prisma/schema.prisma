@@ -1,0 +1,342 @@
+// Cascade clone — data model (Blueprint §17). SQLite dev DB via Prisma.
+// enum-like columns are String; scalar lists (allowed parents) are JSON strings.
+generator client {
+  provider = "prisma-client-js"
+}
+datasource db {
+  provider = "sqlite"
+  url      = "file:./dev.db"
+}
+
+model Workspace {
+  id        String  @id @default(cuid())
+  name      String
+  timezone  String  @default("America/New_York")
+  logoUrl   String?
+  cycles    StrategyCycle[]
+  teams     Team[]
+  users     User[]
+  roles     Role[]
+  plans     Plan[]
+  types     StrategyElementType[]
+  metrics   Metric[]
+  templates UpdateTemplate[]
+  notifications Notification[]
+  updateRequests UpdateRequest[]
+  integrations Integration[]
+  reports Report[]
+  aiSources AiContextSource[]
+  customFields CustomField[]
+}
+
+model StrategyCycle {
+  id          String   @id @default(cuid())
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id])
+  name        String
+  startDate   DateTime
+  endDate     DateTime
+  parentHorizonId String?
+  elements    StrategyElement[]
+}
+
+model Team {
+  id           String  @id @default(cuid())
+  workspaceId  String
+  workspace    Workspace @relation(fields: [workspaceId], references: [id])
+  name         String
+  parentTeamId String?
+  members      TeamMember[]
+  plans        Plan[]
+  roles        Role[]
+}
+
+model User {
+  id          String  @id @default(cuid())
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id])
+  name        String
+  email       String  @unique
+  title       String?
+  avatarUrl   String?
+  systemRole  String  @default("editor") // admin | editor | viewer
+  memberships TeamMember[]
+  ownedPlans  Plan[]  @relation("PlanOwner")
+  planCollab  PlanCollaborator[]
+  ownedElements StrategyElement[] @relation("ElementOwner")
+  elementCollab ElementCollaborator[]
+  roleAssignments RoleAssignment[]
+  updates     ProgressUpdate[]
+  comments    Comment[]
+  notifications Notification[]
+}
+
+model TeamMember {
+  teamId String
+  userId String
+  team   Team @relation(fields: [teamId], references: [id])
+  user   User @relation(fields: [userId], references: [id])
+  @@id([teamId, userId])
+}
+
+// NEW (§15/§17): role-holder layer
+model Role {
+  id          String @id @default(cuid())
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id])
+  teamId      String?
+  team        Team? @relation(fields: [teamId], references: [id])
+  title       String
+  assignments RoleAssignment[]
+  targetAssignments KpiTargetAssignment[]
+}
+
+model RoleAssignment {
+  id        String @id @default(cuid())
+  roleId    String
+  role      Role @relation(fields: [roleId], references: [id])
+  userId    String
+  user      User @relation(fields: [userId], references: [id])
+  validFrom DateTime?
+  validTo   DateTime?
+}
+
+model Plan {
+  id            String  @id @default(cuid())
+  workspaceId   String
+  workspace     Workspace @relation(fields: [workspaceId], references: [id])
+  name          String
+  type          String  // Corporate | Team | Regional | Shared Services
+  color         String  @default("#6366f1")
+  parentPlanId  String?
+  parentPlan    Plan?   @relation("PlanTree", fields: [parentPlanId], references: [id])
+  children      Plan[]  @relation("PlanTree")
+  ownerUserId   String
+  owner         User    @relation("PlanOwner", fields: [ownerUserId], references: [id])
+  assignedTeamId String?
+  team          Team?   @relation(fields: [assignedTeamId], references: [id])
+  vision        String?
+  mission       String?
+  values        String?
+  collaborators PlanCollaborator[]
+  elements      StrategyElement[]
+}
+
+model PlanCollaborator {
+  planId String
+  userId String
+  plan   Plan @relation(fields: [planId], references: [id])
+  user   User @relation(fields: [userId], references: [id])
+  @@id([planId, userId])
+}
+
+model StrategyElementType {
+  id          String @id @default(cuid())
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id])
+  key         String  // e.g. corporate_kpi
+  name        String
+  icon        String?
+  color       String?
+  description String?
+  category    String  // container | grouping | objective | measure | work_item
+  allowedParents String @default("[]") // JSON array of parent type keys
+  elements    StrategyElement[]
+  @@unique([workspaceId, key])
+}
+
+model StrategyElement {
+  id            String @id @default(cuid())
+  planId        String
+  plan          Plan @relation(fields: [planId], references: [id])
+  typeId        String
+  type          StrategyElementType @relation(fields: [typeId], references: [id])
+  parentElementId String?
+  parent        StrategyElement? @relation("ElementTree", fields: [parentElementId], references: [id])
+  children      StrategyElement[] @relation("ElementTree")
+  title         String
+  description   String?
+  ownerUserId   String?
+  owner         User? @relation("ElementOwner", fields: [ownerUserId], references: [id])
+  strategyCycleId String?
+  cycle         StrategyCycle? @relation(fields: [strategyCycleId], references: [id])
+  startDate     DateTime?
+  targetDate    DateTime?
+  statusRag     String? // exceeded | on_track | at_risk | behind | to_do
+  percentComplete Float?
+  sortOrder     Int @default(0)
+  // cross-plan alignment: this element contributes to a parent element on another plan
+  contributesToElementId String?
+  contributesTo StrategyElement? @relation("Alignment", fields: [contributesToElementId], references: [id])
+  contributors  StrategyElement[] @relation("Alignment")
+  collaborators ElementCollaborator[]
+  bindings      MeasureBinding[]
+  targetAssignments KpiTargetAssignment[]
+  updates       ProgressUpdate[]
+  comments      Comment[]
+}
+
+model ElementCollaborator {
+  elementId String
+  userId    String
+  element   StrategyElement @relation(fields: [elementId], references: [id])
+  user      User @relation(fields: [userId], references: [id])
+  @@id([elementId, userId])
+}
+
+model Metric {
+  id          String @id @default(cuid())
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id])
+  name        String
+  sourceType  String  // manual | connected | calculated
+  aggregation String  @default("sum")   // sum | average | latest
+  trendDirection String @default("higher_better") // higher_better | lower_better
+  groupCadence String  @default("monthly")
+  formula     String?
+  integrationProvider String?
+  unit        String?  // $ | % | (blank)
+  currentValue Float?
+  changePct   Float?
+  values      MetricValue[]
+  bindings    MeasureBinding[]
+}
+
+model MetricValue {
+  id       String @id @default(cuid())
+  metricId String
+  metric   Metric @relation(fields: [metricId], references: [id])
+  period   DateTime
+  value    Float
+}
+
+model MeasureBinding {
+  id          String @id @default(cuid())
+  elementId   String
+  element     StrategyElement @relation(fields: [elementId], references: [id])
+  metricId    String
+  metric      Metric @relation(fields: [metricId], references: [id])
+  targetValue Float
+}
+
+// NEW (§15/§17): per-role / per-employee target
+model KpiTargetAssignment {
+  id         String @id @default(cuid())
+  elementId  String
+  element    StrategyElement @relation(fields: [elementId], references: [id])
+  roleId     String?
+  role       Role? @relation(fields: [roleId], references: [id])
+  userId     String?
+  targetValue Float?
+  targetDate DateTime?
+  weight     Float @default(1)
+}
+
+model UpdateTemplate {
+  id          String @id @default(cuid())
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id])
+  name        String
+  questions   String  // JSON array of prompts
+  updates     ProgressUpdate[]
+}
+
+model ProgressUpdate {
+  id           String @id @default(cuid())
+  elementId    String
+  element      StrategyElement @relation(fields: [elementId], references: [id])
+  authorUserId String
+  author       User @relation(fields: [authorUserId], references: [id])
+  title        String
+  templateId   String?
+  template     UpdateTemplate? @relation(fields: [templateId], references: [id])
+  answers      String @default("{}") // JSON question->text
+  percentComplete Float?
+  statusRag    String?
+  postedAt     DateTime @default(now())
+}
+
+model Comment {
+  id           String @id @default(cuid())
+  elementId    String
+  element      StrategyElement @relation(fields: [elementId], references: [id])
+  authorUserId String
+  author       User @relation(fields: [authorUserId], references: [id])
+  body         String
+  createdAt    DateTime @default(now())
+}
+
+model Notification {
+  id          String @id @default(cuid())
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id])
+  userId      String
+  user        User @relation(fields: [userId], references: [id])
+  text        String
+  read        Boolean @default(false)
+  createdAt   DateTime @default(now())
+}
+
+model UpdateRequest {
+  id          String @id @default(cuid())
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id])
+  title       String
+  description String?
+  requestOwnerId String
+  dueDate     DateTime?
+  maxDaysSinceUpdate Int @default(7)
+  templateId  String?
+  elementIds  String @default("[]")   // JSON array of element ids in scope
+  status      String @default("draft") // draft | sent
+  deliveries  String @default("[]")    // JSON delivery log
+  createdAt   DateTime @default(now())
+  sentAt      DateTime?
+}
+
+model Integration {
+  id          String @id @default(cuid())
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id])
+  provider    String
+  name        String
+  status      String @default("available") // connected | available | requested
+  category    String @default("automate")  // automate | custom
+  config      String @default("{}")
+}
+
+model Report {
+  id          String @id @default(cuid())
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id])
+  name        String
+  template    String @default("scratch") // exec_quarterly | leaders_dashboard | focus_deep_dive | scratch
+  access      String @default("private") // private | shared
+  ownerUserId String
+  favorite    Boolean @default(false)
+  focusAreaId String?
+  blocks      String @default("[]")      // JSON ordered blocks
+  aiOverview  String?
+  aiLens      String @default("summary")
+  aiGeneratedAt DateTime?
+  createdAt   DateTime @default(now())
+}
+
+model AiContextSource {
+  id          String @id @default(cuid())
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id])
+  kind        String  // gdrive | onedrive | uploaded_doc | website
+  ref         String
+  connectedAt DateTime @default(now())
+}
+
+model CustomField {
+  id          String @id @default(cuid())
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id])
+  name        String
+  fieldType   String  // text | number | date | select
+  appliesTo   String  // element | plan
+  createdAt   DateTime @default(now())
+}

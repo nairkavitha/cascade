@@ -1,0 +1,15 @@
+{
+  "name": "cascade-clone",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A strategy-execution platform (Cascade clone) — Phase 0+1 vertical slice",
+  "workspaces": ["server", "web"],
+  "scripts": {
+    "setup": "npm run db:setup -w server",
+    "db:setup": "npm run db:setup -w server",
+    "dev": "concurrently -n server,web -c blue,magenta \"npm run dev -w server\" \"npm run dev -w web\"",
+    "build": "npm run build -w web",
+    "seed": "npm run seed -w server"
+  },
+  "devDependencies": { "concurrently": "^9.1.2" }
+}
